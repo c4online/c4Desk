@@ -1361,6 +1361,9 @@ pub fn get_local_option(key: &str) -> String {
     {
         if v.is_empty() {
             if !is_public(&Config::get_rendezvous_server()) {
+                if key == keys::OPTION_ENABLE_WEBRTC {
+                    return "Y".to_owned();
+                }
                 return "N".to_owned();
             }
         }
