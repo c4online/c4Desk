@@ -1272,14 +1272,24 @@ pub fn get_api_server(api: String, custom: String) -> String {
     if Config::no_register_device() {
         return "".to_owned();
     }
-    let mut res = get_api_server_(api, custom);
+    let res = get_api_server_(api, custom);
+    normalize_api_server_url(res, &get_builtin_option(keys::OPTION_ALLOW_HTTPS_21114))
+}
+
+/// 规范化 API 服务器地址，使 http 与 https 两种自建地址都能正常工作。
+///
+/// - 去掉结尾多余的 `/`。
+/// - 默认**保留** URL 中显式写出的 `:21114` 端口（无论 http 还是 https）。
+///   官方原逻辑是：只要 `https://...:21114` 且 `allow-https-21114 != "Y"` 就剥掉端口走 443，
+///   这会把自建的 `https://域名:21114` 变成 `https://域名`（443）而连不上。
+/// - 只有内置选项 `allow-https-21114` 显式为 `"N"` 时，才恢复官方历史行为（剥掉 `:21114`），
+///   以兼容"HTTPS 固定走 443"的官方部署。
+///   `get_builtin_option` 未设置时返回空字符串，因此默认行为是保留端口。
+fn normalize_api_server_url(mut res: String, allow_https_21114: &str) -> String {
     if res.ends_with('/') {
         res.pop();
     }
-    if res.starts_with("https")
-        && res.ends_with(":21114")
-        && get_builtin_option(keys::OPTION_ALLOW_HTTPS_21114) != "Y"
-    {
+    if res.starts_with("https") && res.ends_with(":21114") && allow_https_21114 == "N" {
         return res.replace(":21114", "");
     }
     res
@@ -1361,9 +1371,6 @@ pub fn get_local_option(key: &str) -> String {
     {
         if v.is_empty() {
             if !is_public(&Config::get_rendezvous_server()) {
-                if key == keys::OPTION_ENABLE_WEBRTC {
-                    return "Y".to_owned();
-                }
                 return "N".to_owned();
             }
         }
@@ -3283,6 +3290,44 @@ mod tests {
         assert_eq!(
             get_api_server_("".to_owned(), "2001:db8::1".to_owned()),
             "http://[2001:db8::1]:21114"
+        );
+    }
+
+    #[test]
+    fn test_api_server_keeps_http_and_https_21114() {
+        // 内置选项未设置（空字符串，默认）：http 与 https 的 :21114 都原样保留
+        assert_eq!(
+            normalize_api_server_url("http://127.0.0.1:21114".to_owned(), ""),
+            "http://127.0.0.1:21114"
+        );
+        assert_eq!(
+            normalize_api_server_url("https://my.example.com:21114".to_owned(), ""),
+            "https://my.example.com:21114"
+        );
+        // 显式 "Y"：保留端口
+        assert_eq!(
+            normalize_api_server_url("https://my.example.com:21114".to_owned(), "Y"),
+            "https://my.example.com:21114"
+        );
+        // 显式 "N"：恢复官方历史行为，剥掉 :21114
+        assert_eq!(
+            normalize_api_server_url("https://my.example.com:21114".to_owned(), "N"),
+            "https://my.example.com"
+        );
+        // 结尾斜杠被去掉，端口仍保留
+        assert_eq!(
+            normalize_api_server_url("https://my.example.com:21114/".to_owned(), ""),
+            "https://my.example.com:21114"
+        );
+        // 非 21114 端口不受影响
+        assert_eq!(
+            normalize_api_server_url("https://my.example.com:8443".to_owned(), ""),
+            "https://my.example.com:8443"
+        );
+        // 无端口的官方地址不受影响
+        assert_eq!(
+            normalize_api_server_url("https://admin.rustdesk.com".to_owned(), ""),
+            "https://admin.rustdesk.com"
         );
     }
 
